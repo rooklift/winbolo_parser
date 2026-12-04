@@ -268,6 +268,20 @@ function test_events() {
 	check("growth is silent", !by_tick[7]);
 	check("a tree farmed", by_tick[8] && by_tick[8].map(s => s.kind).join() === "farming_tree");
 	check("a boat built is silent", !by_tick[9]);
+
+	/* a builder killed in the tick a snapshot opens: the snapshot comes
+	 * between his last position and his death, and must not lose it */
+	let man = (tick, frame, mx, my, px, py) => ({ tick, type: EV.LgmLocation, player: 0, frame, mx, my, px, py });
+	let later = { ...structuredClone(snap), tick: 3, event_index: 1 };
+	later.players[0].lgm = { mx: 101, my: 100, px: 8, py: 4, frame: 1 };
+	let game = WinBoloGame.build({ header: {}, snapshots: [snap, later], ticks: 20, events: [
+		man(2, 1, 101, 100, 8, 4),
+		{ tick: 3, type: EV.LostMan, player: 0 }, man(3, 3, 120, 120, 0, 0),
+	] });
+	let died = game.sounds.filter(s => s.kind === "man_dying");
+	check("a builder lost in a snapshot's tick still dies aloud, where he stood", died.length === 1 && died[0].tick === 3 && Math.abs(died[0].x - 101.5) < 0.01 && Math.abs(died[0].y - 100.25) < 0.01, JSON.stringify(died));
+	let bursts = game.effects.filter(e => e.type === "lgm_death");
+	check("and bursts there", bursts.length === 1 && bursts[0].tick === 3 && bursts[0].player === 0 && Math.abs(bursts[0].x - 101.5) < 0.01, JSON.stringify(bursts));
 }
 
 /* ---------- the real replays ---------- */
