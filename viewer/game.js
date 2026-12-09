@@ -704,17 +704,21 @@ function apply_event(s, e, effects, chat, sounds) {
 			/* spectators have no slot; the server has never written one of these */
 			if (chat) chat.push({ tick: e.tick, kind: "say", name: `spectator ${e.spectator}`, spectator: true, text: e.text });
 			break;
-		case EV.LostMan:
+		case EV.LostMan: {
 			if (!pl) break;
 			/* the man's last position is logged the tick before he dies (the
-			 * death is logged early in the tick, positions at its end) */
-			if (e.tick - pl.lgm.last_seen <= 2) {
-				if (effects) effects.push({ tick: e.tick, type: "lgm_death", x: world_x(pl.lgm), y: world_y(pl.lgm), player: e.player });
-				if (sounds) WinBoloSound.push_sound(sounds, { tick: e.tick, kind: "man_dying", player: null, x: world_x(pl.lgm), y: world_y(pl.lgm) });
+			 * death is logged early in the tick, positions at its end). A man
+			 * killed in the tick he steps out is never logged at all: he died
+			 * at his tank, which is where he sets out from */
+			let where = e.tick - pl.lgm.last_seen <= 2 ? pl.lgm : pl.tank.in_world ? pl.tank : null;
+			if (where) {
+				if (effects) effects.push({ tick: e.tick, type: "lgm_death", x: world_x(where), y: world_y(where), player: e.player });
+				if (sounds) WinBoloSound.push_sound(sounds, { tick: e.tick, kind: "man_dying", player: null, x: world_x(where), y: world_y(where) });
 			}
 			pl.lgm.out = false;
 			push_chat("lost_man");
 			break;
+		}
 		case EV.KillPlayer:
 		case EV.PlayerDied:
 			if (!pl) break;

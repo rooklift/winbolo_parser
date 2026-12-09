@@ -266,8 +266,12 @@ down and right of it. Directions are 16-way, 0 north, clockwise. The public sour
 writes KillPlayer or PlayerDied for a death; version 2 writes both in the
 same tick.
 
-A builder killed out of his tank is logged as LostMan, and his
-replacement parachutes in: from that tick the man's frame is 3, his
+A builder killed out of his tank is logged as LostMan, early in the
+tick, before its positions: where he died is his LgmLocation of the tick
+before. A builder killed in the tick he steps out has none, having never
+been out at the end of a tick, and died at his tank, where he sets out
+from (2.1's SoundManDie, where there is one, names the tank's square).
+His replacement parachutes in: from that tick the man's frame is 3, his
 position jumps to the middle of a start square chosen at random, and he
 flies to where his tank was when he died (`lgmKill`), not to where it has
 gone since. He lands once he is within `lgm_arrive_tolerance` (16 world

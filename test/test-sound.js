@@ -282,6 +282,21 @@ function test_events() {
 	check("a builder lost in a snapshot's tick still dies aloud, where he stood", died.length === 1 && died[0].tick === 3 && Math.abs(died[0].x - 101.5) < 0.01 && Math.abs(died[0].y - 100.25) < 0.01, JSON.stringify(died));
 	let bursts = game.effects.filter(e => e.type === "lgm_death");
 	check("and bursts there", bursts.length === 1 && bursts[0].tick === 3 && bursts[0].player === 0 && Math.abs(bursts[0].x - 101.5) < 0.01, JSON.stringify(bursts));
+
+	/* a builder killed in the tick he steps out: his death comes before
+	 * the tick's positions, so he was never logged, and died at his tank */
+	let tank = (tick, mx, my, px, py, in_world = true) => ({ tick, type: EV.PlayerLocation, player: 0, mx, my, px, py, dir: 3, on_boat: false, in_world });
+	game = WinBoloGame.build({ header: {}, snapshots: [snap], ticks: 20, events: [
+		man(2, 1, 90, 90, 8, 8),
+		tank(8, 104, 106, 15, 5),
+		{ tick: 9, type: EV.LostMan, player: 0 }, tank(9, 105, 106, 0, 4), man(9, 3, 120, 120, 0, 0),
+		tank(12, 0, 0, 0, 0, false),
+		{ tick: 14, type: EV.LostMan, player: 0 },
+	] });
+	died = game.sounds.filter(s => s.kind === "man_dying");
+	check("a builder lost as he steps out dies aloud at his tank, not where he last walked", died.length === 1 && died[0].tick === 9 && Math.abs(died[0].x - 104.9375) < 0.01 && Math.abs(died[0].y - 106.3125) < 0.01, JSON.stringify(died));
+	bursts = game.effects.filter(e => e.type === "lgm_death");
+	check("and bursts there, once: with no tank in the world there is nowhere to put him", bursts.length === 1 && bursts[0].tick === 9 && bursts[0].player === 0 && Math.abs(bursts[0].x - 104.9375) < 0.01, JSON.stringify(bursts));
 }
 
 /* ---------- the real replays ---------- */
