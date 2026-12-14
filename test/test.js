@@ -324,6 +324,23 @@ async function test_synthetic() {
 	check("and it does not sink", !own_mine.sounds.some(s => s.kind === "tank_sinking"), own_mine.sounds.map(s => s.kind).join(","));
 	check("nor burst in water colour", !own_mine.effects.some(e => e.type === "tank_death" && e.sinking));
 
+	/* only the join says a player is a bot (account flags bit 5): the
+	 * snapshots that list the player afterwards must not lose it */
+	let bots = WinBoloGame.build(WinBoloLog.parse_log(Uint8Array.from([...header_bytes,
+		...block([event(1, [0, 0, 0, 32, 0, ...pstr("Alice")]), event(1, [1, 0x55, 0x53, 0, 0, ...pstr("Bob")])]), /* tick 0: a bot and a person join */
+		...snapshot(), 1, 1,                                                                    /* a snapshot listing the bot */
+		...block([event(38, []), event(3, [0, 100, 100, 0x88, 0x40])]),                         /* tick 1 */
+		...block([event(2, [0])]),                                                              /* tick 2: the bot leaves */
+		...snapshot(), 1, 1,                                                                    /* another snapshot */
+		...block([event(1, [0, 0x47, 0x42, 0, 0, ...pstr("Carol")])]),                          /* tick 3: a person takes the slot */
+		...block([]),
+		0, 0,
+	])));
+	let is_bot = (tick, slot) => WinBoloGame.state_at(bots, tick).state.players[slot].bot;
+	check("a join flagged as a bot makes a bot", is_bot(0, 0) && !is_bot(0, 1) && bots.chat[0].bot && !bots.chat[1].bot, JSON.stringify(bots.chat.slice(0, 2)));
+	check("a bot is still a bot after a snapshot, on a seek too", is_bot(1, 0) && is_bot(2, 0) && !is_bot(2, 1));
+	check("a person joining a bot's old slot is no bot", !is_bot(3, 0) && !bots.final.players[0].bot);
+
 	/* a bare log.dat, no zip */
 	let bare = WinBoloLog.parse_log(log_bytes);
 	check("bare log parses the same", bare.events.length === log.events.length && bare.ticks === 595);
