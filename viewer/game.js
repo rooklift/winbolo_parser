@@ -371,6 +371,33 @@ function initial_state(grid = null) {
 	};
 }
 
+/* The slots that hold a bot as the log opens. A player seated before the
+ * log began (a server's own bots, in a round with no lobby) has no
+ * PlayerJoined, the one event that says who is a bot, and is first heard
+ * of in a snapshot, which does not. But the server's OverrunStats records
+ * name its bots' slots: a slot one names before anybody has joined it has
+ * held that bot from the start. */
+function opening_bots(events) {
+	let bots = new Array(MAX_TANKS).fill(false);
+	let joined = new Array(MAX_TANKS).fill(false);
+	for (let e of events) {
+		if (e.type === EV.PlayerJoined) {
+			if (e.player < MAX_TANKS) joined[e.player] = true;
+		} else if (e.type === EV.OverrunStats) {
+			for (let b of e.bots || []) if (b.player < MAX_TANKS && !joined[b.player]) bots[b.player] = true;
+		}
+	}
+	return bots;
+}
+
+/* The state before the first snapshot or event: an empty world, with the
+ * bots that were seated before the log began. */
+function opening_state(bots) {
+	let st = initial_state();
+	if (bots) for (let i = 0; i < MAX_TANKS; i++) st.players[i].bot = bots[i] === true;
+	return st;
+}
+
 /* The world as a snapshot records it. Names survive from the previous
  * state where the snapshot has none (a slot not in use keeps its label in
  * the sidebar until reused), so the previous state is passed along. The
@@ -391,8 +418,7 @@ function state_from_snapshot(s, previous, grid = null) {
 		let p = s.players[i];
 		let pl = st.players[i];
 		let prev = previous ? previous.players[i] : null;
-		/* only PlayerJoined says a player is a bot, so a snapshot never
-		 * changes it */
+		/* a snapshot does not say who is a bot, so it never changes it */
 		pl.bot = !!(prev && prev.bot);
 		/* a seat held before its tank is built (WinBolo 2.1) is in use
 		 * with nothing else to say: no tank yet, so no player to show */
@@ -801,7 +827,8 @@ function* build_steps(log, scripts = null) {
 	 * to a snapshot restores them, since a snapshot alone has no name for
 	 * a slot whose player has left, and never says who is a bot */
 	let snapshot_labels = [];
-	let state = initial_state();
+	let bots = opening_bots(log.events);
+	let state = opening_state(bots);
 	let next_snap = 0;
 	/* the last terrain decoded, and the runs it came from: a server writes
 	 * the same map snapshot after snapshot, so the decoding is reused while
@@ -844,7 +871,7 @@ function* build_steps(log, scripts = null) {
 	let marker = lobby_exit_tick(log);
 	if (marker < 0) marker = start;
 	let game = {
-		log, scripts, header: log.header, events, snapshots: snaps, snapshot_labels,
+		log, scripts, header: log.header, events, snapshots: snaps, snapshot_labels, opening_bots: bots,
 		/* the lobby before the game is not part of the replay: the clock,
 		 * the seek bar and the effects all begin at the start. The wire
 		 * keeps the lobby's lines, at negative times, so the chat before
@@ -955,7 +982,7 @@ function state_at(game, tick) {
 	let si = snapshot_before(snaps, tick);
 	let state, index;
 	if (si < 0) {
-		state = initial_state();
+		state = opening_state(game.opening_bots);
 		index = 0;
 	} else {
 		let labels = game.snapshot_labels && game.snapshot_labels[si];

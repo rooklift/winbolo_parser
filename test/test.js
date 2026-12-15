@@ -706,6 +706,18 @@ function test_after_21_events() {
 		{ player: 5, last_ms: 1.2, peak_ms: 40, overruns: 9, thinks: 3000 },
 		{ player: 6, last_ms: 1, peak_ms: 2, overruns: 0, thinks: 3000 },
 	]), JSON.stringify(stats.bots));
+
+	/* a server's bots seated before the log opens have no join to flag
+	 * them: the slots its overrun records name are how they are known,
+	 * unless somebody has joined the slot since the log opened */
+	let seated = structuredClone(WinBoloLog.parse_log(synthetic_log()).snapshots[0]); /* Alice, in slot 0, at tick 0 */
+	let game = WinBoloGame.build({ header: {}, snapshots: [seated], ticks: 4, events: [
+		{ tick: 1, type: WinBoloLog.EVENT.PlayerJoined, player: 1, player_name: "Bob", country: "US", bot: false },
+		{ ...stats, tick: 3, bots: [{ ...stats.bots[0], player: 0 }, { ...stats.bots[1], player: 1 }] },
+	] });
+	let at = tick => WinBoloGame.state_at(game, tick).state.players;
+	check("after 2.1: a slot an overrun record names, with no join, held a bot from the start", at(0)[0].bot && at(3)[0].bot && game.final.players[0].bot);
+	check("after 2.1: a slot somebody joined is what the join said", !at(1)[1].bot && !at(3)[1].bot);
 }
 
 /* the synthetic log is shared with test-sound.js and test-rules.js, which require this file */
