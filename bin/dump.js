@@ -92,6 +92,9 @@ async function main() {
 				case "PlayerJoined": names[e.player] = e.player_name; line = `⚑ ${e.player_name} joined${e.country ? " (" + e.country + ")" : ""}`; break;
 				case "ChangeName": line = `⇄ ${who(e.player)} is now ${e.player_name}`; names[e.player] = e.player_name; break;
 				case "PlayerQuit": line = `✝ ${who(e.player)} left the game`; break;
+				case "Pause": case "Resume":
+					if (!e.raw) line = WinBoloLog.pause_message(e, who);
+					break;
 				case "MessageServer": line = `server: ${e.text}`; break;
 				case "ServerText": line = `server${e.team ? " (to team " + e.team + ")" : e.to !== WinBoloLog.NEUTRAL ? " (to " + who(e.to) + ")" : ""}: ${e.text}`; break;
 				case "MessageAll": line = `${who(e.player)}: ${e.text}`; break;

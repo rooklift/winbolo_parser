@@ -8,7 +8,7 @@ of Bolo. Its server can log a game; the log is a zip holding a tick stream
 of every tank, man and shell position, every terrain change, every pill
 and base change, and the chat. The format is that of the GPL source's
 `log.c`, with the additions of the 2.0 servers found by inspection and
-those of WinBolo 2.1 from its own source. It is written up in
+those of WinBolo 2.1 through 2.3 from their own source. It is written up in
 [FORMAT.md](docs/FORMAT.md).
 
 Sibling of the [Ancient Bolo Parser](https://github.com/rooklift/ancient_bolo_parser),
@@ -112,7 +112,7 @@ build" workflow in the Actions tab builds any branch by hand.
 | L                    | lock the view to the viewpoint player           |
 | G, T, M, B, N        | simple graphics, simple terrain, simple LGM, big shots, neutral pill colour |
 | C                    | carried pill counts after tank names (" +2"); off by default |
-| E                    | event messages on the wire (joins, deaths, alliances, votes); off by default, chat only |
+| E                    | extra event messages on the wire (deaths, alliances, pauses and resumes), off by default |
 | P                    | pre-game messages on the wire (the lobby, at negative times); off by default |
 | D, I                 | debug coordinates, pillbox IDs                  |
 | U                    | debug base stocks: shells / mines / armour      |
@@ -132,19 +132,26 @@ to" announcements, since the header names only the map the server began
 with. The log records every mine, hidden or not, so the replay shows
 them all.
 
-Everything the log states is drawn; nothing is interpolated, as WinBolo
-logs every moving object every tick. Shells are anonymous in the log,
+WinBolo logs the positions of all moving objects every tick, so the viewer
+draws them without interpolation. Shells are anonymous in the log,
 but the engine follows each one from its muzzle to its burst, so it
 knows who fired it and what it hit; a shell that falls at the end of its
 range lands with the Mac viewer's quiet splash rather than a fireball
-(FORMAT.md has the method). Every event type of the 2.03 format and of
-WinBolo 2.1 is decoded, and `attribution.trk` and 2.1's `scripts.json`
-are read; an event type from a later WinBolo is skipped by its length.
+(FORMAT.md has the method). The parser decodes all event types through
+WinBolo 2.3, reads `attribution.trk` and `scripts.json`, and keeps the
+bytes of unknown events in `raw`.
 Of 2.1's additions the viewer shows the pillboxes, bases and starts a
 scenario adds and removes, and a scenario's server lines on the wire,
 and the shell tracker follows a scenario's changes to the shells' speed;
 its pings, scores, panels, announcements and markers are decoded but not
 drawn.
+
+WinBolo 2.3 records pauses. Switch on event messages to see who paused
+and how long it lasted. Playback skips the wait.
+Hover over the lag summary to see when the server ran slowly or started
+a frame late. The command-line `--events` and `--json` dumps also include
+bot placement, host names and the server's checks for hits on builders.
+Recordings with optional ground heights play on a flat map.
 
 Sound is inferred. The format has Sound events, but no server before
 2.1 writes them (the sample holds none), so the viewer works the sounds

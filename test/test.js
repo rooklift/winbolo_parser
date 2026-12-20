@@ -533,6 +533,7 @@ async function test_winbolo_21() {
 		g.hidden_mines && g.time_limit && !g.auto_lock && g.ranked && g.line_of_sight && g.time_minutes === 90 &&
 		g.lobby_locks === 0x10005 && !g.smart_pings_off && g.positional_sound, JSON.stringify(g));
 	let old = ev("GameSettings")[1];
+	check("before 2.3: no pauses per player", g.pauses_per_player === 0 && old.pauses_per_player === 0);
 	check("2.1: a shorter settings blob reads the missing fields as zero", old.time_minutes === 90 && old.lobby_locks === 5 && !old.positional_sound, JSON.stringify(old));
 	let ping = ev("Ping")[0];
 	check("2.1: ping", ping.player === 0 && ping.kind === 3 && ping.mx === 100 && ping.my === 101 && ping.world_x === 25728, JSON.stringify(ping));
@@ -720,6 +721,75 @@ function test_after_21_events() {
 	check("after 2.1: a slot somebody joined is what the join said", !at(1)[1].bot && !at(3)[1].bot);
 }
 
+function test_winbolo_23() {
+	let header = [...Buffer.from("WBOLOMOV"), 3, ...pstr("Test Map"), 1, 0, 0, 0, 16, 2, 3, 0, ...Array(42).fill(0)];
+	let parse = events => WinBoloLog.parse_log(Uint8Array.from([...header, ...snapshot_21(), ...block(events), 0, 0]));
+	let builder = [1, 2, 255, 3, 1, 23, 2, 4, 5, ...[257, 511, 1024, 65000, 99, 65432, 2048].flatMap(be16)];
+	let slow = [1, 3, ...be32(70000), ...be32(70123), ...be32(500), ...be32(401),
+		...[1, 2, 65535, 4, 5, 6, 7, 4563].flatMap(be16)];
+	let log = parse([
+		event(53, [18, ...Array(17).fill(0), 2]),
+		...[158, 159, 160, 161].map(i => event(61, [...be16(i), 8, 63, 240, 0, 0, 0, 0, 0, 0])),
+		event(74, builder), event(75, [...slow, 88]), event(76, [1, 0, 3]), event(77, [1, 254, 3, ...be32(13889)]),
+		event(76, [0, 254, 1]), event(77, [0, 254, 1, ...be32(0xffffffff)]), event(76, [1, 255, 6]),
+	]);
+	check("2.3: closes while paused", log.header.bolo_version === "2.3.0" && log.finished && !log.warnings.length && log.ticks === 1);
+	check("2.3: pause allowance and new rules", log.events[0].pauses_per_player === 2 &&
+		log.events.slice(1, 5).map(e => e.rule_name).join() === "pill_start_from_map,height_slope_speed,height_step_block,height_sight");
+	let [b, s, pause, resume] = log.events.slice(5);
+	check("2.3: builder check", b.name === "BuilderCheck" && b.builder === 2 && b.shooter === 255 && b.pill === 3 &&
+		b.result === 1 && b.solid && b.on_square && b.rewound && !b.in_tank && b.square_hit && b.shape === 2 &&
+		b.rewind_ticks === 4 && b.shell_rewind_ticks === 5 && b.blast_x === 257 && b.blast_y === 511 &&
+		b.tested_x === 1024 && b.tested_y === 65000 && b.present_x === 99 && b.present_y === 65432 && b.pill_range === 2048);
+	check("2.3: slow tick, both long and late, with an extra byte", s.name === "SlowTick" && s.long && s.late &&
+		s.server_tick === 70000 && s.total_ms === 7012.3 && s.gap_ms === 50 && s.pause_ms === 40.1 &&
+		s.net_recv_ms === 0.1 && s.lock_wait_ms === 0.2 && s.bots_ms === 6553.5 && s.sim_ms === 0.4 &&
+		s.scenario_ms === 0.5 && s.recording_ms === 0.6 && s.net_send_ms === 0.7 && s.other_ms === 456.3);
+	check("2.3: pause and resume share the tick", pause.name === "Pause" && pause.target === 1 && pause.who === 0 &&
+		pause.reason === 3 && resume.name === "Resume" && resume.tick === pause.tick && resume.who === 254 && resume.length_ms === 13889);
+	let wire = WinBoloGame.build(log).chat;
+	check("2.3: wire names the player and server separately and distinguishes bot pauses", wire.length === 5 &&
+		wire[0].kind === "pause" && wire[0].text === "Alice paused the game" &&
+		wire[1].kind === "resume" && wire[1].text === "Server resumed the game after 13.889 s" &&
+		wire[2].text.includes("bots") && wire[3].text.includes("4294967.295 s") && wire[4].text.includes("single player"));
+
+	let bots = Array.from({ length: 16 }, (_, i) => [i, ...Array(12).fill(0)]).flat();
+	let stats = [2, 3, ...Array(41).fill(0), 16, ...bots, 0, 1, 17, ...Array(13).fill(255), 16,
+		...Array.from({ length: 16 }, (_, i) => pstr(String(i).padStart(31, "x"))).flat()];
+	let [full, cut, empty] = parse([event(72, stats), event(72, stats.slice(0, -1)), event(72, [2, ...Array(44).fill(0)])]).events;
+	check("2.3: maximum size overrun, server, remote and unknown hosts", stats.length === 781 && full.host_names.length === 16 &&
+		full.bots[0].host === 0 && full.bots[1].host === 1 && full.host_names[0].endsWith("0") &&
+		full.bots[2].host === 255 && full.bots[15].host === 255 && !empty.host_names.length);
+	check("2.3: cut host table leaves all bot timings intact and all hosts unknown", !cut.host_names && cut.bots.length === 16 &&
+		cut.bots.every((bot, i) => bot.player === i && bot.host === undefined));
+
+	let probe = [2, 1, 8, 10, 9, ...be16(300), ...be16(12), 1, 255, 6];
+	let decision = [4, 1, 2, 9, 8, 255, 5, 7, ...be16(-123), ...be16(51), ...be16(420), 3, 4, 5, 2, ...pstr("low CPU")];
+	let hosts = parse([
+		event(73, [3, 1, 1, 0, ...pstr("Alice")]), event(73, [1, ...probe]), event(73, [2, ...probe, 255, 255]),
+		event(73, [3, ...probe, ...be16(400), 10, 6]), event(73, [3, 3, 1, 52, 7, 4, 3]),
+		event(73, [1, ...decision]), event(73, [3, ...decision, ...be16(345), 255, 255, 1, 2, ...be16(302), ...be16(60)]),
+		event(73, [3, 5, 1, ...be32(12345), 1, ...be32(0xffffffff), 8, 4, ...be16(123), 55, 6]),
+	]);
+	let [h, v1, v2, v3, r, d1, d, cpu] = hosts.events;
+	check("2.3: bot host and probes across versions", !hosts.warnings.length && h.name === "BotHostData" && h.host_name === "Alice" &&
+		h.player === 0 && h.host === 1 && v1.window_rate_pct === undefined && v2.window_rate_pct === null &&
+		v3.thinks === 300 && v3.overruns === 12 && v3.bad && v3.window_rate_pct === 4 && v3.ceiling === 10 && v3.start === 6);
+	check("2.3: reading and placement decision", r.ran && r.bad && r.free_pct === 52 && d1.reason === "low CPU" &&
+		d1.moves === undefined && d.decision === 2 && d.predicted_pct === -12.3 && d.cost_pct === 5.1 && d.free_avg_pct === 42 &&
+		d.full_budget && d.seat === 5 && d.to_host === 2 && d.src_rate_pct === 3.45 && d.dst_rate_pct === null &&
+		d.moves === 1 && d.rule === 2 && d.stay_secs === 302 && d.need_stay_secs === 60);
+	check("2.3: host CPU", cpu.shown_pct === 12.345 && cpu.budget_pct === null && cpu.source === 1 && cpu.overrun_pct === 12.3 && cpu.slots === 6);
+
+	let bad = [event(72, [...stats.slice(0, 44), 16, ...stats.slice(45)]),
+		event(73, [0, ...probe]), event(73, [3, 6, 1]), event(73, [3, 1, 0, 255, 2, 65]),
+		event(73, [3, ...decision.slice(0, -1)]), event(74, [0, ...builder.slice(1)]), event(74, builder.slice(1)),
+		event(75, [0, ...slow.slice(1)]), event(75, slow.slice(1)), event(76, [1, 0]), event(77, [1, 0, 3])];
+	let broken = parse([...bad, event(71, [0, 0, 30, 1])]);
+	check("2.3: invalid payloads stay raw, no spurious wire lines or lost events", broken.warnings.length === bad.length &&
+		broken.events.slice(0, -1).every(e => e.raw) && broken.events.at(-1).rtt_ms === 30 && !WinBoloGame.build(broken).chat.length);
+}
+
 /* the synthetic log is shared with test-sound.js and test-rules.js, which require this file */
 module.exports = { synthetic_log, synthetic_attribution, make_zip, snapshot };
 
@@ -730,6 +800,7 @@ if (require.main === module) (async () => {
 	await test_winbolo_21();
 	test_winbolo_21_limits();
 	test_after_21_events();
+	test_winbolo_23();
 	test_viewer_build();
 	await test_sample();
 	console.log(failures ? `${failures} FAILED` : "all passed");

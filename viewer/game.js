@@ -732,8 +732,15 @@ function apply_event(s, e, effects, chat, sounds) {
 			if (chat) chat.push({ tick: e.tick, kind: "spectator_quit", text: e.player_name });
 			break;
 		case EV.SpectatorChat:
-			/* spectators have no slot; the server has never written one of these */
 			if (chat) chat.push({ tick: e.tick, kind: "say", name: `spectator ${e.spectator}`, spectator: true, text: e.text });
+			break;
+		case EV.Pause:
+		case EV.Resume:
+			/* The duration is wall time. A game pause adds no replay ticks. */
+			if (chat && !e.raw) chat.push({
+				tick: e.tick, kind: e.type === EV.Pause ? "pause" : "resume",
+				text: WinBoloLog.pause_message(e, p => name_of(s, p)),
+			});
 			break;
 		case EV.LostMan: {
 			if (!pl) break;
@@ -1091,8 +1098,7 @@ function typical_rtt(records) {
 	return 0;
 }
 
-/* The lag of the game, from the PlayerLag and OverrunStats events a 2.2
- * server writes, or null for a log with neither:
+/* The lag of the game, or null for a log without timing records:
  *
  *   server   the server's frame timing as its last OverrunStats has it
  *            (the counts run from the round's start), or null:
@@ -1101,6 +1107,9 @@ function typical_rtt(records) {
  *            peak_to, the 30 s between the record that first held it and
  *            the one before. bots is null for a round without any, else
  *            { target_ms, overruns, thinks, peak_ms }.
+ *   slow     counts of long and late frames, with the longest frame
+ *            and the widest gap between starts (SlowTick, from 2.3).
+ *            A frame can be both long and late.
  *   players  [{ player, typical_ms, worst_ms }] by slot, for each player
  *            whose round trip was ever above 0 (a bot's never is).
  *            worst_ms is null for one with no record after the start.
@@ -1113,9 +1122,26 @@ function typical_rtt(records) {
 function lag_summary(game) {
 	let records = new Map(); /* slot -> its PlayerLag events */
 	let stats = [];
+	let anchor = null, slow = null;
 	for (let e of game.events) {
+		if (e.type === EV.ServerTick && e.server_tick !== undefined) anchor = e;
 		if (e.tick < game.t0) continue;
-		if (e.type === EV.PlayerLag && e.player !== undefined) {
+		if (e.type === EV.SlowTick && (e.long || e.late)) {
+			/* The entry normally arrives one frame later, possibly more
+			 * after a pause. The server stamps the start of the frame,
+			 * and logs on the even half of its two 10 ms ticks. */
+			let tick = anchor ? anchor.tick + Math.ceil((e.server_tick - anchor.server_tick) / 2) : e.tick - 1;
+			if (tick < game.t0 || tick > e.tick) continue;
+			if (!slow) slow = { long: 0, late: 0, longest: null, widest_gap: null };
+			if (e.long) {
+				slow.long++;
+				if (!slow.longest || e.total_ms > slow.longest.total_ms) slow.longest = { tick, total_ms: e.total_ms };
+			}
+			if (e.late) {
+				slow.late++;
+				if (!slow.widest_gap || e.gap_ms > slow.widest_gap.gap_ms) slow.widest_gap = { tick, gap_ms: e.gap_ms };
+			}
+		} else if (e.type === EV.PlayerLag && e.player !== undefined) {
 			if (!records.has(e.player)) records.set(e.player, []);
 			records.get(e.player).push(e);
 		} else if (e.type === EV.OverrunStats && e.round_frames !== undefined) {
@@ -1171,7 +1197,7 @@ function lag_summary(game) {
 	}
 	for (let s of spikes) s.players.sort((a, b) => a - b);
 
-	return server || players.length ? { server, players, spikes } : null;
+	return server || slow || players.length ? { server, slow, players, spikes } : null;
 }
 
 const WinBoloGame = {

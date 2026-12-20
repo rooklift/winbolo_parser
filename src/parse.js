@@ -40,6 +40,8 @@ const EVENT = {
 	ScnHint: 66, ServerTick: 67, ScnStatus: 68, VoiceEveryone: 69,
 	/* after 2.1: the round's map, and the server's lag and timing */
 	MapName: 70, PlayerLag: 71, OverrunStats: 72,
+	/* WinBolo 2.3, still in log version 3 */
+	BotHostData: 73, BuilderCheck: 74, SlowTick: 75, Pause: 76, Resume: 77,
 };
 /* Vote kinds, from the replays: 1 is a return to the lobby, 2 a surrender */
 const VOTE_KINDS = { 1: "return to the lobby", 2: "surrender" };
@@ -89,6 +91,8 @@ const RULE_NAMES = [
 	"pill_base_defend_shape", "tank_slide_mac", "tank_slide_armour_bonus", "pill_aim_mac",
 	"tank_collision_mac", "tank_deep_sea_safe", "tank_hit_sets_off_mines",
 	"man_dead_pill_terrain_speed", "lgm_blast_shape",
+	/* 2.3. The last three exist only in builds with WINBOLO_HEIGHTS. */
+	"pill_start_from_map", "height_slope_speed", "height_step_block", "height_sight",
 ];
 /* Visibility policies of the GameSettings view byte, two bits each */
 const VIEW_POLICIES = { 0: "always", 1: "key", 2: "decay", 3: "off" };
@@ -376,6 +380,83 @@ function panel_items(b) {
 	return items;
 }
 
+/* OverrunStats v2 appends a host number per bot and a table of names.
+ * Keep the timing even if the table is incomplete. Host 0 is the server,
+ * 1..n index this record's table, and 255 is unknown. */
+function overrun_hosts(b, e) {
+	let count = e.bots.length;
+	let start = OVERRUN_HEAD + OVERRUN_BOT * count;
+	let p = start + count;
+	if (count !== b[43] || p >= b.length || b[p] > MAX_TANKS) return;
+	let n = b[p++], names = [];
+	for (let i = 0; i < n; i++) {
+		if (!pstring_fits(b, p, 31)) return;
+		let [name, size] = pstring(b, p);
+		names.push(name);
+		p += size;
+	}
+	e.host_names = names;
+	for (let i = 0; i < count; i++) {
+		let host = b[start + i];
+		e.bots[i].host = host <= n ? host : 255;
+	}
+}
+
+/* bothost_record.h. These host numbers belong to the server's own table,
+ * independent of the one in each OverrunStats. Keep byte codes verbatim,
+ * and convert scaled percentages to percent (null for an absent reading). */
+function bot_host_data(b, e) {
+	if (!b[0]) return false;
+	e.version = b[0]; e.kind = b[1]; e.host = b[2];
+	let rate = p => be16(b, p) === 0xffff ? null : be16(b, p) / 100;
+	let cpu = p => be32(b, p) === 0xffffffff ? null : be32(b, p) / 1000;
+	switch (e.kind) {
+		case 1:
+			if (!pstring_fits(b, 4, 31)) return false;
+			e.kind_name = "host"; e.player = b[3]; e.host_name = pstring(b, 4)[0];
+			break;
+		case 2:
+			if (b.length < 13) return false;
+			e.kind_name = "probe"; e.bots = b[3]; e.slots = b[4]; e.limit = b[5];
+			e.thinks = be16(b, 6); e.overruns = be16(b, 8); e.bad = (b[10] & 1) !== 0;
+			e.bad_probes = b[11]; e.probes = b[12];
+			if (b.length >= 15) e.window_rate_pct = rate(13); /* v2 */
+			if (b.length >= 17) { e.ceiling = b[15]; e.start = b[16]; } /* v3 */
+			break;
+		case 3:
+			if (b.length < 7) return false;
+			e.kind_name = "reading"; e.free_pct = b[3]; e.bot_cpu = b[4]; e.bots = b[5];
+			e.ran = (b[6] & 1) !== 0; e.bad = (b[6] & 2) !== 0;
+			break;
+		case 4: {
+			if (!pstring_fits(b, 19, 63)) return false;
+			e.kind_name = "decision"; e.decision = b[3]; e.limit_before = b[4]; e.limit_after = b[5];
+			e.bad_probes = b[6]; e.probes = b[7]; e.full_budget = (b[8] & 4) !== 0;
+			e.predicted_pct = (be16(b, 9) << 16 >> 16) / 10; /* signed */
+			e.cost_pct = (b[8] & 1) ? be16(b, 11) / 10 : null;
+			e.free_avg_pct = (b[8] & 2) ? be16(b, 13) / 10 : null;
+			e.lowest_clean = b[15]; e.highest_bad = b[16]; e.seat = b[17]; e.to_host = b[18];
+			let [reason, size] = pstring(b, 19);
+			e.reason = reason;
+			let p = 19 + size;
+			if (b.length >= p + 10) { /* v2 */
+				e.src_rate_pct = rate(p); e.dst_rate_pct = rate(p + 2);
+				e.moves = b[p + 4]; e.rule = b[p + 5];
+				e.stay_secs = be16(b, p + 6); e.need_stay_secs = be16(b, p + 8);
+			}
+			break;
+		}
+		case 5:
+			if (b.length < 18) return false;
+			e.kind_name = "cpu"; e.shown_pct = cpu(3); e.source = b[7]; e.budget_pct = cpu(8);
+			e.bot_cpu = b[12]; e.bots = b[13];
+			e.overrun_pct = be16(b, 14) === 0xffff ? null : be16(b, 14) / 10;
+			e.free_pct = b[16]; e.slots = b[17];
+			break;
+		default: return false;
+	}
+}
+
 /* Decoders for the payload of each known event type: the argument bytes
  * logAddEvent wrote, in its order, read back into named fields. */
 const DECODERS = {
@@ -485,6 +566,7 @@ const DECODERS = {
 		e.lobby_locks = ((s(14) << 8) | s(15)) * 0x10000 + ((s(12) << 8) | s(13)); /* the low half first */
 		e.smart_pings_off = (s(16) & 1) !== 0;
 		e.positional_sound = (s(16) & 2) !== 0;
+		e.pauses_per_player = s(17);
 	},
 	[EVENT.Ping]: (b, e) => {
 		if (b[0] >= MAX_TANKS) return false;
@@ -611,8 +693,35 @@ const DECODERS = {
 		/* as many of the bot parts as the payload holds, as WinBolo reads them */
 		let count = Math.min(b[43], Math.floor((b.length - OVERRUN_HEAD) / OVERRUN_BOT), MAX_TANKS);
 		for (let i = 0, p = OVERRUN_HEAD; i < count; i++, p += OVERRUN_BOT) {
+			if (b[p] >= MAX_TANKS) return false;
 			e.bots.push({ player: b[p], last_ms: ms(p + 1), peak_ms: ms(p + 3), overruns: be32(b, p + 5), thinks: be32(b, p + 9) });
 		}
+		if (e.version >= 2) overrun_hosts(b, e);
+	},
+	[EVENT.BotHostData]: bot_host_data,
+	[EVENT.BuilderCheck]: (b, e) => {
+		if (!b[0]) return false;
+		e.version = b[0]; e.builder = b[1]; e.shooter = b[2]; e.pill = b[3]; e.result = b[4];
+		e.solid = (b[5] & 1) !== 0; e.on_square = (b[5] & 2) !== 0; e.rewound = (b[5] & 4) !== 0;
+		e.in_tank = (b[5] & 8) !== 0; e.square_hit = (b[5] & 16) !== 0;
+		e.shape = b[6]; e.rewind_ticks = b[7]; e.shell_rewind_ticks = b[8];
+		e.blast_x = be16(b, 9); e.blast_y = be16(b, 11);
+		e.tested_x = be16(b, 13); e.tested_y = be16(b, 15);
+		e.present_x = be16(b, 17); e.present_y = be16(b, 19);
+		e.pill_range = be16(b, 21);
+	},
+	[EVENT.SlowTick]: (b, e) => {
+		if (!b[0]) return false;
+		e.version = b[0]; e.long = (b[1] & 1) !== 0; e.late = (b[1] & 2) !== 0;
+		e.server_tick = be32(b, 2); /* frame start, on the ServerTick clock */
+		e.total_ms = be32(b, 6) / 10; e.gap_ms = be32(b, 10) / 10; e.pause_ms = be32(b, 14) / 10;
+		let ms = p => be16(b, p) / 10;
+		e.net_recv_ms = ms(18); e.lock_wait_ms = ms(20); e.bots_ms = ms(22); e.sim_ms = ms(24);
+		e.scenario_ms = ms(26); e.recording_ms = ms(28); e.net_send_ms = ms(30); e.other_ms = ms(32);
+	},
+	[EVENT.Pause]: (b, e) => { e.target = b[0]; e.who = b[1]; e.reason = b[2]; },
+	[EVENT.Resume]: (b, e) => {
+		e.target = b[0]; e.who = b[1]; e.reason = b[2]; e.length_ms = be32(b, 3);
 	},
 };
 for (let t = EVENT.SoundBuild; t <= EVENT.SoundManDie; t++) {
@@ -638,6 +747,8 @@ const MIN_PAYLOAD = {
 	[EVENT.RuleSet]: 3, [EVENT.ScnPanel]: 5, [EVENT.ScnScore]: 7, [EVENT.ScnAnnounce]: 5, [EVENT.ScnMarker]: 5,
 	[EVENT.ScnHint]: 2, [EVENT.ServerTick]: 4, [EVENT.ScnStatus]: 7, [EVENT.VoiceEveryone]: 1,
 	[EVENT.MapName]: 1, [EVENT.PlayerLag]: 4, [EVENT.OverrunStats]: OVERRUN_HEAD,
+	[EVENT.BotHostData]: 3, [EVENT.BuilderCheck]: 23, [EVENT.SlowTick]: 34,
+	[EVENT.Pause]: 3, [EVENT.Resume]: 7,
 };
 for (let t = EVENT.SoundBuild; t <= EVENT.SoundManDie; t++) MIN_PAYLOAD[t] = 2;
 
@@ -934,11 +1045,27 @@ async function open_archive(bytes, zip, inflate) {
 	return { log, attribution, scripts, members: Object.keys(members), comment: entries.comment };
 }
 
+/* The viewer's event wire and the command-line chat dump. Resolve the
+ * slot at the event, since a different player may resume the game. */
+function pause_message(e, name_of = p => `player ${p}`) {
+	let resume = e.type === EVENT.Resume;
+	let action = resume ? "resumed" : "paused";
+	let what = e.target === 0 ? "bots" : e.target === 1 ? "game" : "";
+	let who = e.who < MAX_TANKS ? name_of(e.who) : e.who === 254 ? "Server" : "";
+	let line = who && what ? `${who} ${action} the ${what}` : what ? `${what} ${action}` : action;
+	if (resume) line += ` after ${e.length_ms / 1000} s`;
+	if (e.reason === 2) line += resume ? " (a player joined)" : " (waiting for a player)";
+	if (e.reason === 4) line += " (pause limit reached)";
+	if (e.reason === 5) line += " (the player who paused left)";
+	if (e.reason === 6) line += " (single player)";
+	return line;
+}
+
 const WinBoloLog = {
 	TICKS_PER_SECOND, MAP_SIZE, DEEP_SEA, NEUTRAL, MAX_TANKS, EVENT, EVENT_NAMES, GAME_TYPES, VOTE_KINDS,
 	PING_KINDS, ENTITY_PILL, ENTITY_BASE, ENTITY_START, RULE_NAMES, SHELL_FRAME_BASE, LGM_HELICOPTER_FRAME,
 	parse_header, parse_steps, parse_log, parse_snapshot, snapshot_grid, decode_runs,
-	parse_attribution, parse_scripts, open_archive,
+	parse_attribution, parse_scripts, open_archive, pause_message,
 };
 
 if (typeof module !== "undefined" && module.exports) {

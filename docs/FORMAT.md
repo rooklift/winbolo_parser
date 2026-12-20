@@ -8,6 +8,11 @@ minizip, whose archive comment is `WinBolo Log File`. It holds:
 | `log.dat`         | the game log: header, state snapshots and a tick stream  |
 | `attribution.trk` | newer servers only; a record of who did what, where      |
 | `scripts.json`    | WinBolo 2.1, a round that ran scenario scripts only: what they were |
+| `heights.dat`     | WinBolo 2.3 builds with ground heights enabled, on maps with relief only |
+
+The optional `heights.dat` holds 65,536 bytes. Byte `x * 256 + y` is the
+height of that square in eighths of a wall. The viewer plays the map
+flat and exports it flat. Heights leave `log.dat` unchanged.
 
 The layout of `log.dat` is that of `log.c` in the WinBolo source (John
 Morrison, 1998-2008, GPL v2, e.g. the [milki/winbolo](https://github.com/milki/winbolo)
@@ -115,7 +120,7 @@ record as a tick more, so its clock runs 2 to 3 % ahead of the game's.
   skipped, and the parser does so, keeping their payload raw.
 - **New event types** appear, for the lobby, votes and spectators. See
   below. A reader should skip any type it does not know by its length:
-  2.1 adds types 53 to 69, later servers 70 to 72, and more may follow.
+  2.1 adds types 53 to 69, later servers 70 to 77, and more may follow.
 
 ### Version 3 and WinBolo 2.1
 
@@ -314,7 +319,7 @@ and the first tank position follows a tick after that.
 | 49   | GameVoteEnd     | kind, result (1 passed)    | the vote resolves; a passed vote returns the server to the lobby |
 | 50   | SpectatorJoined | spectator, 4 bytes, name   | shaped like PlayerJoined; spectators have their own numbering |
 | 51   | SpectatorLeft   | spectator, name            |                                               |
-| 52   | SpectatorChat   | spectator, text            | reserved; 2.03 never writes it                |
+| 52   | SpectatorChat   | spectator, text            | reserved in 2.03, written for lobby chat in 2.3 |
 
 The vote kinds are read from the replays (a game ended by a vote to
 return to the lobby: 47 = 1,0,0; 48 = 1,0,1; then 48 = 1,1,1 and 49 = 1,1
@@ -366,7 +371,7 @@ past 15 bytes; an announcement or status line past 128 bytes; a marker id
 or colour past 15, a kind past 2, a placement not 4 bytes, or a follow
 marker on no slot; a hint verb past 63 bytes; a VoiceEveryone past 1; a
 GameSettings blob longer than its event; and, from the servers after 2.1,
-lag for no slot or an OverrunStats of version 0. The event's own length
+lag for no slot or an OverrunStats of version 0 or with an invalid bot slot. The event's own length
 still frames it, so the next event reads as ever.
 
 A RuleSet's rule is an index into WinBolo's `SIM_RULE_LIST`
@@ -398,14 +403,82 @@ list holds at most 128 primitives, a mark counting as one.
 
 ### Events after 2.1
 
-Servers built since 2.1 add three more, still in log version 3. The
-viewer draws none of them.
+These events still use log version 3. The viewer uses the timing records
+in the lag summary and the pause records on the message wire.
 
 | type | name         | payload | what |
 |------|--------------|---------|------|
 | 70   | MapName      | map name | the map the round is played on, when it starts. A log that opens in the lobby names the map then loaded in its header; the server's "Map changed to" lines follow every change after that, so the header and those lines already say the same |
 | 71   | PlayerLag    | player, RTT (2 bytes, ms), rewind | a player's round trip to the server and the lag compensation, in log ticks, its last input was given (at most 14). Written for each player at the round's start, at every snapshot, every second, and when either moves by 20 ms or 2 ticks; bots too, at about 0. Later fields may follow the four |
-| 72   | OverrunStats | 44 bytes, then 13 per bot | the server's frame timing and its bots' think times, every 30 s of the round and once more as the log closes (flag bit 0). Built by WinBolo's `overrunRecordEncode`; times are 2 bytes in tenths of a ms. The parser names each field and returns as many bot parts as the record holds |
+| 72   | OverrunStats | 44 bytes, then 13 per bot, then hosts in v2 | the server's frame timing and its bots' think times, every 30 s and at round end (flag bit 0). The parser keeps as many bot timings as fit |
+| 73   | BotHostData | version, kind, host, then fields by kind | optional bot placement measurements and decisions |
+| 74   | BuilderCheck | 23 bytes | how the server tested whether a shell hit a builder |
+| 75   | SlowTick | 34 bytes | one server frame that ran long or started late |
+| 76   | Pause | target, who, reason | the bots or the game paused |
+| 77   | Resume | target, who, reason, length (4 bytes) | the pause ended after this many milliseconds of wall time |
+
+### WinBolo 2.3
+
+The release adds events 73–77 and extends three existing records.
+**GameSettings** (53) gains byte 17 of its blob, `pauses_per_player`
+(0–3, zero when absent). **RuleSet** (61) gains index 158,
+`pill_start_from_map`. Builds with ground heights enabled also have 159–161,
+`height_slope_speed`, `height_step_block` and `height_sight`, in that order.
+
+**OverrunStats** (72) version 2 appends one host byte per bot in bot
+order, then a host count and that many Pascal names (up to 16 names of
+31 bytes each). A bot's `host` is 0 for the server, 1 for the first entry
+of `host_names`, and so on. Unknown hosts and indexes past the table read
+as 255. The parser omits the host fields for version 1 or an incomplete
+table. The largest complete record is 781 bytes.
+
+**BotHostData** (73) uses the server's own host numbers, independent of
+the OverrunStats table. Host 0 is the server. The first three bytes give
+the version, kind and host. The remaining fields follow `bothost_record.h`.
+Widths in parentheses are bytes, otherwise each number takes one byte.
+
+| Kind | Fields |
+|------|--------|
+| 1 Host | player, Pascal host name |
+| 2 Probe | bots, slots, limit, thinks (2), overruns (2), flags, bad probes, probes. Version 2 adds window rate (2), version 3 ceiling and starting limit |
+| 3 Reading | free CPU, bot CPU, bots, flags |
+| 4 Decision | decision, limits before and after, bad probes, probes, flags, predicted free CPU (signed 2), cost (2), average free CPU (2), lowest clean, highest bad, seat, destination host, Pascal reason. Version 2 adds source and destination rates (2 each), moves, rule, stay and required stay (2 each, seconds) |
+| 5 CPU | displayed CPU (4), source, budget (4), bot CPU, bots, overrun rate (2), free CPU, slots |
+
+The parser keeps byte codes (255 for no value) and seconds (65535 for
+unknown). It converts the scaled percentages to percent, with `null` for
+unavailable readings. Probe and decision rates are in hundredths, CPU
+display and budget in thousandths, and the other scaled fields in tenths.
+
+**BuilderCheck** (74) begins with nine bytes giving the version, builder,
+shooter, pillbox, result, flags, blast shape, builder rewind and shell
+rewind. A pillbox shot has shooter 255, a tank shot pillbox 255. Results
+0–3 mean survived, died, death refused by the scenario, and untested.
+Flag bits 0–4 give the solid-square rule, same square, rewound position,
+builder in tank and hit on a map object. Seven 2-byte values follow,
+all in world units (256 per square). They give the blast, tested and
+present positions as x/y pairs, then the pill range.
+
+**SlowTick** (75) starts with version and flags (bit 0 long, bit 1 late).
+Four 4-byte numbers give the server tick at frame start, frame duration,
+gap between starts and time from the previous frame's end. Eight 2-byte
+times cover receive, lock wait, bots, simulation, scenario, recording,
+send and other work. Times are tenths of a millisecond on disk. The
+parser returns milliseconds. The record usually arrives one entry late,
+so the viewer uses the frame's own tick and the last ServerTick (67)
+to locate it, falling back to the preceding entry without a marker.
+
+**Pause and Resume** (76–77) target either the bots (0) or the game (1).
+The actor is a player slot, the console (254) or nobody (255). Reasons
+1–6 mean manual, waiting for a human, player request, time limit, the
+pausing player left, and single player. A game pause stops the clock,
+so both records usually share a tick. Only `Resume.length_ms` says how
+long it lasted. A bot pause leaves the game running.
+
+The server drains waiting records in order after a pause, deferring
+periodic snapshots while they wait. When closing the log it writes any
+remaining events, including an unmatched Pause and the round-end timing,
+in ordinary event blocks before the quit record.
 
 ## Snapshots
 

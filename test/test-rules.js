@@ -209,6 +209,24 @@ function test_lag_summary() {
 	let alone = summed([lag(10, 3, 80)]);
 	check("lag: a player with no record after the start", alone.server === null &&
 		JSON.stringify(alone.players) === JSON.stringify([{ player: 3, typical_ms: 80, worst_ms: null }]), JSON.stringify(alone));
+
+	/* SlowTick describes the frame's first half-step, even when the record
+	 * reaches the log several ticks later. One frame can trip both flags. */
+	let slow = (tick, server_tick, total_ms, gap_ms) => ({
+		type: EV.SlowTick, tick, server_tick, total_ms, gap_ms, long: total_ms > 20, late: gap_ms > 40,
+	});
+	let timing = summed([
+		slow(5, 400, 900, 800), /* lobby */
+		{ tick: 10, type: EV.ServerTick, server_tick: 500 },
+		slow(10, 496, 800, 500), /* another pre-game frame, written at the start */
+		slow(25, 519, 120, 60), slow(30, 538, 25, 20), slow(40, 558, 5, 150),
+		stats(50, 40, 120, 2),
+	]);
+	check("lag: long frames and late starts use the server clock", timing.slow.long === 2 && timing.slow.late === 2 &&
+		timing.slow.longest.tick === 20 && timing.slow.longest.total_ms === 120 &&
+		timing.slow.widest_gap.tick === 39 && timing.slow.widest_gap.gap_ms === 150, JSON.stringify(timing.slow));
+	let late = summed([slow(30, 620, 10, 100)]);
+	check("lag: a late start alone, without a server clock marker", !late.server && !late.slow.longest && late.slow.widest_gap.tick === 29);
 }
 
 async function test_archive() {

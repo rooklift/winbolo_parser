@@ -555,15 +555,28 @@ function lag_label(lag) {
 function lag_tip(lag) {
 	let parts = [];
 	let s = lag.server;
+	let slow = lag.slow;
 	if (s) {
+		let when = slow?.longest?.total_ms === s.peak_ms ? `at ${fmt_time(slow.longest.tick)}`
+			: `between ${fmt_time(s.peak_from)} and ${fmt_time(s.peak_to)}`;
 		let lines = [
-			`Server's slowest frame: ${fmt_ms(s.peak_ms)}, between ${fmt_time(s.peak_from)} and ${fmt_time(s.peak_to)}`,
+			`Server's slowest frame: ${fmt_ms(s.peak_ms)}, ${when}`,
 			`${s.over_budget.toLocaleString()} of ${s.frames.toLocaleString()} frames (${fmt_share(s.over_budget, s.frames)}) took ${s.budget_ms} ms or longer`,
 		];
 		if (s.bots) {
 			lines.push(`Bots: ${s.bots.overruns.toLocaleString()} of ${s.bots.thinks.toLocaleString()} thinks (${fmt_share(s.bots.overruns, s.bots.thinks)}) over ${fmt_ms(s.bots.target_ms)}, slowest ${fmt_ms(s.bots.peak_ms)}`);
 		}
 		parts.push(lines.join("\n"));
+	}
+	if (slow) {
+		let lines = [];
+		if (slow.longest && slow.longest.total_ms !== s?.peak_ms) {
+			lines.push(`Frames over 20 ms: ${slow.long.toLocaleString()}, longest ${fmt_ms(slow.longest.total_ms)} at ${fmt_time(slow.longest.tick)}`);
+		}
+		if (slow.widest_gap) {
+			lines.push(`Late starts: ${slow.late.toLocaleString()}, longest gap between frames ${fmt_ms(slow.widest_gap.gap_ms)} at ${fmt_time(slow.widest_gap.tick)}`);
+		}
+		if (lines.length) parts.push(lines.join("\n"));
 	}
 	let name = p => WinBoloGame.name_of(game.final, p);
 	if (lag.players.length) {
@@ -682,6 +695,7 @@ function chat_line_parts(m) {
 	let sys = text => ({ tick: m.tick, sys: true, segments: [{ text }] });
 	switch (m.kind) {
 		case "server": return sys(`⚙ ${pretty(m.text)}`);
+		case "pause": case "resume": return sys(`⏱ ${pretty(m.text)}`);
 		case "join": return sys(`⚑ ${pretty(m.text)}${m.bot ? " (BOT)" : m.country ? ` (${m.country})` : ""}`);
 		case "quit": return sys(`✝ ${who} left the game`);
 		case "rejoin": return sys(`↻ ${who} rejoined`);
@@ -1349,7 +1363,7 @@ async function load_log(bytes, name, generation = ++load_claims) {
 	].filter(Boolean).join("\n\n");
 	mods_meta_el.title = tip;
 	mods_meta_el.classList.toggle("has-tip", tip !== "");
-	/* beside them, the lag a 2.2 server recorded, when it did */
+	/* beside them, the lag and server timing when recorded */
 	let lag = WinBoloGame.lag_summary(game);
 	lag_sep_el.hidden = !lag;
 	lag_meta_el.textContent = lag ? lag_label(lag) : "";
