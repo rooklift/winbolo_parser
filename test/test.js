@@ -591,6 +591,25 @@ function test_viewer_build() {
 	check("every terrain sprite the viewer draws is in viewer/sprite_data.js", missing.length === 0, missing.join());
 }
 
+function test_crater_sprites() {
+	let { name_for, NAMES } = require(path.join(root, "viewer", "sprites.js"));
+	let grid = new Uint8Array(256 * 256).fill(7); /* grass */
+	let i = 100 * 256 + 100;
+	grid[i] = 3;
+	grid[i - 257] = 3; /* a diagonal crater never joins */
+	for (let mask = 0; mask < 16; mask++) {
+		grid[i - 256] = mask & 1 ? 3 : 7;
+		grid[i + 1] = mask & 2 ? 11 : 4; /* mined crater or road */
+		grid[i + 256] = mask & 4 ? 1 : 7;
+		grid[i - 1] = mask & 8 ? 9 : 7;
+		let name = name_for(grid, 100, 100);
+		check(`crater with open sides ${mask}`, name === "crater" + mask && NAMES.includes(name), name);
+	}
+	grid[i] = 11;
+	grid[i - 256] = 255;
+	check("a mined crater joins deep sea too", name_for(grid, 100, 100) === "crater15");
+}
+
 async function test_sample() {
 	let dir = path.join(root, "samples");
 	let files = fs.readdirSync(dir).filter(f => f.endsWith(".wbv"));
@@ -802,6 +821,7 @@ if (require.main === module) (async () => {
 	test_after_21_events();
 	test_winbolo_23();
 	test_viewer_build();
+	test_crater_sprites();
 	await test_sample();
 	console.log(failures ? `${failures} FAILED` : "all passed");
 	process.exit(failures ? 1 : 0);

@@ -178,6 +178,7 @@ that player's own gunfire and hits as the player would.
   ships them (lobby and ping sounds left out), in the 16-bit conversions
   the Ancient Bolo viewer carries.
 - **[Ancient Bolo Parser](https://github.com/rooklift/ancient_bolo_parser)**:
-  the viewer's design, layout and controls, its sound system, and its
+  the viewer's design, layout and controls, its sound system, the 16
+  original Bolo crater sprites recoloured to WinBolo's palette, and its
   `format.js` and `sprites.js`, which are ports of WinBolo's `bolo_map.c`
   and `screencalc.c`.
